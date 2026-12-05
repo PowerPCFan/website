@@ -20,6 +20,7 @@
     import SparklesIcon from "@lucide/svelte/icons/sparkles";
     import Monitor from "@lucide/svelte/icons/monitor";
     import MonitorOff from "@lucide/svelte/icons/monitor-off";
+  import Title from "$lib/components/title.svelte";
 
     type DialStep = {
         label: string;
@@ -581,9 +582,7 @@
 
 <svelte:window onpopstate={handlePopState} />
 
-<svelte:head>
-    <title>Teksti-TV</title>
-</svelte:head>
+<Title title="Teksti-TV" />
 
 {#snippet stepButton(step: DialStep, symbol: string)}
     <Button

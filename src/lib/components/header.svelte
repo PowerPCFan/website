@@ -79,6 +79,7 @@
                 { path: "/tools/sine-wave-soundboard", text: "Sine Wave Soundboard" },
                 { path: "/calculators/price-scaler", text: "Price Scaler Calculator" },
                 { path: "/tools/travel-timezone-adjustment", text: "Travel Timezone Adjustment" },
+                { path: "/tools/yle-teletext", text: "Yle Teksti-TV Viewer" },
             ], closeMenu)}
 
             <!-- {@render navbarDropdown("Retro Computing", [
