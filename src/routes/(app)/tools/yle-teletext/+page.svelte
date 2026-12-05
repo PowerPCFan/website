@@ -10,6 +10,7 @@
     import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
     import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
     import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
+    import CircleHelpIcon from "@lucide/svelte/icons/circle-help";
     import CodeIcon from "@lucide/svelte/icons/code";
     import CopyIcon from "@lucide/svelte/icons/copy";
     import CheckIcon from "@lucide/svelte/icons/check";
@@ -35,6 +36,8 @@
         knobDisabled?: boolean;
         open: boolean;
         onOpenChange: (open: boolean) => void;
+        onStep?: (direction: number) => void;
+        onDragEnd?: () => void;
         prev: DialStep;
         next: DialStep;
         content: Snippet;
@@ -115,6 +118,59 @@
     let scanlines = $state(false);
     let bloom = $state(false);
     let aspect43 = $state(false);
+    let tourStep = $state<number | null>(null);
+    let screenEl = $state<HTMLElement | null>(null);
+    let channelDialEl = $state<HTMLElement | null>(null);
+    let subpageDialEl = $state<HTMLElement | null>(null);
+    let mobileControlsEl = $state<HTMLElement | null>(null);
+    let toolbarEl = $state<HTMLElement | null>(null);
+    let helpBtnEl = $state<HTMLButtonElement | null>(null);
+
+    const TOUR_STORAGE_KEY = "yle-teletext-tour-seen";
+    const SETTINGS_STORAGE_KEY = "yle-teletext-settings";
+    let settingsLoaded = $state(false);
+    const tourSteps = [
+        {
+            title: "Channel dial",
+            body: "Click the dial to type in a page number. If you'd like to make a finer adjustment, drag the knob up/down or use the -/+ buttons.",
+        },
+        {
+            title: "Subpage dial",
+            body: "Use this dial to navigate between subpages (only available on some pages). You can flip through subpages instantly by pressing the -/+ buttons, clicking, or dragging this dial.",
+        },
+        {
+            title: "Tools",
+            body: `
+                These tools are available to you:
+                <ul>
+                    <li>Go Back/Forward</li>
+                    <li>Copy JSON (for debugging)</li>
+                    <li>Copy Text</li>
+                    <li>Open in Yle's viewer</li>
+                    <li>Toggle Scanlines</li>
+                    <li>Toggle Bloom</li>
+                    <li>Toggle 4:3 Mode</li>
+                </ul>
+                Feel free to experiment with them—it can't hurt! :)
+            `,
+        },
+        {
+            title: "Getting help",
+            body: "Click ? anytime to reopen this guide.",
+        },
+    ];
+
+    let tourAnchor = $derived.by(() => {
+        if (tourStep === null) return null;
+        if (tourStep === 0) {
+            return channelDialEl?.offsetParent ? channelDialEl : mobileControlsEl ?? screenEl;
+        }
+        if (tourStep === 1) {
+            return subpageDialEl?.offsetParent ? subpageDialEl : mobileControlsEl ?? screenEl;
+        }
+        if (tourStep === 2) return toolbarEl ?? screenEl;
+        return helpBtnEl;
+    });
 
     const palette: Record<string, string> = {
         black: "rgb(0, 0, 0)",
@@ -473,6 +529,11 @@
             });
 
             if (!response.ok) {
+                if (response.status === 404) {
+                    throw new Error(
+                        `Page ${pageNumber} is not a valid page. Please enter a different number.`,
+                    );
+                }
                 const body = (await response.json().catch(() => null)) as { error?: string } | null;
                 throw new Error(body?.error ?? `Teletext proxy returned HTTP ${response.status}`);
             }
@@ -539,10 +600,87 @@
         syncUrl(pageInput, subpageInput);
     }
 
-    function turnChannelDial(direction: number) {
+    let pendingPage = $state<number | null>(null);
+    let channelCommitTimer: ReturnType<typeof setTimeout> | null = null;
+    let suppressNextKnobClick = false;
+
+    function startKnobDrag(
+        event: PointerEvent,
+        onStep: (direction: number) => void,
+        onDragEnd?: () => void,
+    ) {
+        if (event.button !== 0) return;
+        const startY = event.clientY;
+        let lastStepY = startY;
+        let dragged = false;
+        const thresholdPx = 6;
+        const stepPx = 22;
+
+        const onMove = (moveEvent: PointerEvent) => {
+            if (!dragged && Math.abs(moveEvent.clientY - startY) < thresholdPx) {
+                return;
+            }
+            dragged = true;
+            const delta = lastStepY - moveEvent.clientY;
+            const steps = Math.trunc(delta / stepPx);
+            if (steps !== 0) {
+                const dir = steps > 0 ? 1 : -1;
+                for (let i = 0; i < Math.abs(steps); i++) {
+                    onStep(dir);
+                }
+                lastStepY -= steps * stepPx;
+            }
+        };
+
+        const onUp = () => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointercancel", onUp);
+            if (dragged) {
+                suppressNextKnobClick = true;
+                queueMicrotask(() => {
+                    suppressNextKnobClick = false;
+                });
+                onDragEnd?.();
+            }
+        };
+
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+    }
+
+    function stepPendingChannel(direction: number) {
         channelDialRotation += direction * 30;
-        const target = direction < 0 ? page?.prevpg : page?.nextpg;
-        if (target) goToPage(target);
+        if (pendingPage === null) {
+            const linked = direction < 0 ? page?.prevpg : page?.nextpg;
+            const base = linked && /^\d{1,3}$/.test(linked)
+                ? Number(linked)
+                : (Number(pageInput) || 100) + direction;
+            pendingPage = Math.max(100, Math.min(899, base));
+        } else {
+            pendingPage = Math.max(100, Math.min(899, pendingPage + direction));
+        }
+        pageInput = String(pendingPage);
+    }
+
+    function commitPendingChannel() {
+        if (channelCommitTimer) {
+            clearTimeout(channelCommitTimer);
+            channelCommitTimer = null;
+        }
+        if (pendingPage === null) return;
+        const target = String(pendingPage);
+        pendingPage = null;
+        goToPage(target);
+    }
+
+    function turnChannelDial(direction: number) {
+        stepPendingChannel(direction);
+        if (channelCommitTimer) clearTimeout(channelCommitTimer);
+        channelCommitTimer = setTimeout(() => {
+            commitPendingChannel();
+        }, 450);
     }
 
     function startTv() {
@@ -564,6 +702,33 @@
         }
     }
 
+    function startTour() {
+        tourStep = 0;
+    }
+
+    function finishTour() {
+        tourStep = null;
+        try {
+            localStorage.setItem(TOUR_STORAGE_KEY, "1");
+        } catch {
+            // Ignore storage errors in restricted contexts.
+        }
+    }
+
+    function nextTourStep() {
+        if (tourStep === null) return;
+        if (tourStep >= tourSteps.length - 1) {
+            finishTour();
+        } else {
+            tourStep++;
+        }
+    }
+
+    function prevTourStep() {
+        if (tourStep === null || tourStep <= 0) return;
+        tourStep--;
+    }
+
     onMount(() => {
         const params = new URLSearchParams(window.location.search);
         const urlPage = params.get("page")?.trim();
@@ -576,6 +741,34 @@
             void fetchPage(urlPage, validSubpage, false);
         } else {
             syncUrl(defaultPage, "1", "replace");
+        }
+
+        try {
+            const saved = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? "null");
+            if (saved && typeof saved === "object") {
+                scanlines = Boolean(saved.scanlines);
+                bloom = Boolean(saved.bloom);
+                aspect43 = Boolean(saved.aspect43);
+            }
+            if (!localStorage.getItem(TOUR_STORAGE_KEY)) {
+                tourStep = 0;
+            }
+        } catch {
+            // Ignore storage errors in restricted contexts.
+        } finally {
+            settingsLoaded = true;
+        }
+    });
+
+    $effect(() => {
+        if (!settingsLoaded) return;
+        try {
+            localStorage.setItem(
+                SETTINGS_STORAGE_KEY,
+                JSON.stringify({ scanlines, bloom, aspect43 }),
+            );
+        } catch {
+            // Ignore storage errors in restricted contexts.
         }
     });
 </script>
@@ -608,10 +801,22 @@
                         <Button
                             {...props}
                             variant="ghost"
-                            class="dial-face size-14 rounded-full p-0"
+                            class="dial-face size-14 touch-none rounded-full p-0 cursor-ns-resize"
                             aria-label={opts.knobLabel}
                             title={opts.knobLabel}
                             disabled={opts.knobDisabled}
+                            onpointerdown={(e) => {
+                                (props.onpointerdown as ((e: PointerEvent) => void) | undefined)?.(e);
+                                if (opts.onStep) startKnobDrag(e, opts.onStep, opts.onDragEnd);
+                            }}
+                            onclick={(e) => {
+                                if (suppressNextKnobClick) {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    return;
+                                }
+                                (props.onclick as ((e: MouseEvent) => void) | undefined)?.(e);
+                            }}
                         >
                             <span
                                 class="relative flex size-10 items-center justify-center rounded-full bg-black p-1.5"
@@ -740,15 +945,31 @@
 {/snippet}
 
 <div class="mx-auto min-h-screen max-w-6xl px-2 py-4 text-foreground sm:px-6 sm:py-8 lg:px-8">
-    <div class="mb-4 sm:mb-8">
-        <h1>Yle Teksti-TV Viewer</h1>
-        <p class="mt-1 text-sm text-muted-foreground">
-            This is a work in progress, so some pages may have rendering bugs.
-        </p>
+    <div class="mb-4 flex items-start justify-between gap-4 sm:mb-8">
+        <div>
+            <h1>Yle Teksti-TV Viewer</h1>
+            <p class="mt-1 text-sm text-muted-foreground">
+                This is a work in progress, so some pages may have rendering bugs.
+            </p>
+        </div>
+        <Button
+            bind:ref={helpBtnEl}
+            variant="outline"
+            size="icon-sm"
+            class={cn(
+                "mt-1 shrink-0 rounded-full",
+                tourStep === 3 && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+            )}
+            aria-label="Quick start guide"
+            title="Quick start guide"
+            onclick={startTour}
+        >
+            <CircleHelpIcon />
+        </Button>
     </div>
 
     <CRT.Root class={aspect43 ? "mx-auto max-w-243" : undefined}>
-        <CRT.Display class={aspect43 ? "crt-4-3" : undefined}>
+        <CRT.Display bind:ref={screenEl} class={aspect43 ? "crt-4-3" : undefined}>
             <div
                 class="screen-content absolute inset-0 z-10 flex flex-col overflow-hidden font-teletext"
                 class:crt-bloom={bloom}
@@ -784,7 +1005,9 @@
         <CRT.Controls>
             <div class="rounded-xl border border-border/60 bg-background/60 px-3 py-2 text-center md:border-0 md:bg-transparent md:p-0">
                 <p class="m-0 font-bold text-xs text-muted-foreground md:text-[10px]">
-                    {#if page?.number}
+                    {#if pendingPage !== null}
+                        Page {pendingPage}…
+                    {:else if page?.number}
                         Page {page.number}
                         {#if activeSubpage?.number}
                             &bullet; Subpage {activeSubpage.number}
@@ -795,7 +1018,7 @@
                 </p>
             </div>
 
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:hidden">
+            <div bind:this={mobileControlsEl} class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:hidden">
                 {@render numberForm({
                     id: "mobile-page-number",
                     label: "Channel",
@@ -822,54 +1045,77 @@
             </div>
 
             <div class="hidden items-center gap-6 md:flex md:flex-col md:gap-4">
-                {@render dial({
-                    label: "Channel",
-                    rotation: channelDialRotation,
-                    knobLabel: "Tune to a page",
-                    open: tuneOpen,
-                    onOpenChange: (open) => (tuneOpen = open),
-                    prev: {
-                        label: "Previous page",
-                        disabled: !page?.prevpg || loading,
-                        onclick: () => turnChannelDial(-1),
-                    },
-                    next: {
-                        label: "Next page",
-                        disabled: !page?.nextpg || loading,
-                        onclick: () => turnChannelDial(1),
-                    },
-                    content: pageForm,
-                })}
+                <div
+                    bind:this={channelDialEl}
+                    class={tourStep === 0 ? "rounded-2xl ring-2 ring-primary ring-offset-4 ring-offset-background" : undefined}
+                >
+                    {@render dial({
+                        label: "Channel",
+                        rotation: channelDialRotation,
+                        knobLabel: "Tune to a page",
+                        open: tuneOpen,
+                        onOpenChange: (open) => (tuneOpen = open),
+                        onStep: stepPendingChannel,
+                        onDragEnd: commitPendingChannel,
+                        prev: {
+                            label: "Previous page",
+                            disabled: !data || loading,
+                            onclick: () => turnChannelDial(-1),
+                        },
+                        next: {
+                            label: "Next page",
+                            disabled: !data || loading,
+                            onclick: () => turnChannelDial(1),
+                        },
+                        content: pageForm,
+                    })}
+                </div>
 
-                {@render dial({
-                    label: "Subpage",
-                    rotation: subpageDialRotation,
-                    knobLabel: "Choose a subpage",
-                    knobDisabled: subpages.length < 2,
-                    open: subpageOpen,
-                    onOpenChange: (open) => {
-                        subpageOpen = open;
-                        openSubpageEditor(open);
-                    },
-                    prev: {
-                        label: "Previous subpage",
-                        disabled: subpages.length < 2,
-                        onclick: () => changeSubpage(-1),
-                    },
-                    next: {
-                        label: "Next subpage",
-                        disabled: subpages.length < 2,
-                        onclick: () => changeSubpage(1),
-                    },
-                    content: subpageForm,
-                })}
+                <div
+                    bind:this={subpageDialEl}
+                    class={tourStep === 1 ? "rounded-2xl ring-2 ring-primary ring-offset-4 ring-offset-background" : undefined}
+                >
+                    {@render dial({
+                        label: "Subpage",
+                        rotation: subpageDialRotation,
+                        knobLabel: "Choose a subpage",
+                        knobDisabled: subpages.length < 2,
+                        open: subpageOpen,
+                        onOpenChange: (open) => {
+                            subpageOpen = open;
+                            openSubpageEditor(open);
+                        },
+                        onStep: changeSubpage,
+                        prev: {
+                            label: "Previous subpage",
+                            disabled: subpages.length < 2,
+                            onclick: () => changeSubpage(-1),
+                        },
+                        next: {
+                            label: "Next subpage",
+                            disabled: subpages.length < 2,
+                            onclick: () => changeSubpage(1),
+                        },
+                        content: subpageForm,
+                    })}
+                </div>
             </div>
             {#if !data}
-                <Button class="w-full md:mt-auto" disabled={loading} onclick={startTv}>
+                <Button
+                    class="w-full md:mt-auto"
+                    disabled={loading}
+                    onclick={startTv}
+                >
                     {loading ? "Starting…" : "Start TV"}
                 </Button>
             {:else}
-                <div class="flex flex-col items-center gap-2 md:mt-auto">
+                <div
+                    bind:this={toolbarEl}
+                    class={cn(
+                        "flex flex-col items-center gap-2 md:mt-auto",
+                        tourStep === 2 && "rounded-2xl p-1 ring-2 ring-primary ring-offset-2 ring-offset-background",
+                    )}
+                >
                     <div class="flex items-center justify-center gap-2">
                         <Button
                             variant="outline"
@@ -1020,6 +1266,48 @@
                 {error}
             </Alert.Description>
         </Alert.Root>
+    {/if}
+
+    {#if tourStep !== null && tourAnchor}
+        {@const step = tourSteps[tourStep]}
+        <Popover.Root
+            open={true}
+            onOpenChange={(open) => {
+                if (!open) finishTour();
+            }}
+        >
+            <Popover.Content
+                customAnchor={tourAnchor}
+                side="left"
+                sideOffset={12}
+                class="w-72"
+            >
+                <div class="flex flex-col gap-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <p class="m-0 text-sm font-semibold">{step.title}</p>
+                        <span class="text-xs text-muted-foreground">
+                            {tourStep + 1}/{tourSteps.length}
+                        </span>
+                    </div>
+                    <p class="m-0 text-xs text-muted-foreground">{@html step.body}</p>
+                    <div class="mt-1 flex items-center justify-between gap-2">
+                        <Button variant="ghost" size="xs" onclick={finishTour}>
+                            Skip
+                        </Button>
+                        <div class="flex items-center gap-1.5">
+                            {#if tourStep > 0}
+                                <Button variant="outline" size="xs" onclick={prevTourStep}>
+                                    Back
+                                </Button>
+                            {/if}
+                            <Button size="xs" onclick={nextTourStep}>
+                                {tourStep === tourSteps.length - 1 ? "Done" : "Next"}
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            </Popover.Content>
+        </Popover.Root>
     {/if}
 </div>
 
