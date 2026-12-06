@@ -2,9 +2,19 @@
     import { fade } from "svelte/transition";
 
     let isMenuOpen = $state(false);
+    let openDropdown = $state<string | null>(null);
 
-    function toggleMenu() {isMenuOpen = !isMenuOpen}
-    function closeMenu() {isMenuOpen = false}
+    function toggleMenu() {
+        isMenuOpen = !isMenuOpen;
+        if (!isMenuOpen) openDropdown = null;
+    }
+    function closeMenu() {
+        isMenuOpen = false;
+        openDropdown = null;
+    }
+    function toggleDropdown(name: string) {
+        openDropdown = openDropdown === name ? null : name;
+    }
 </script>
 
 {#snippet navbarItem(path: string, text: string, onclick?: () => void)}
@@ -18,11 +28,17 @@
 {/snippet}
 
 {#snippet navbarDropdown(name: string, items: Array<{path: string, text: string}>, onclick?: () => void)}
+    {@const isOpen = openDropdown === name}
     <div class="group relative w-full md:w-auto max-w-none md:max-w-50 h-auto md:h-full md:inline-block font-bold no-underline text-inherit text-left px-6 py-2 md:px-5 md:mr-1 rounded-none md:squircle-md border-b border-white/10 md:border-b-0 transition-colors duration-300 ease hover:bg-[#bccfff] hover:text-[#171717]">
-        <span class="cursor-pointer flex items-center whitespace-nowrap">
-            {name} <i class="ml-2 inline-block transition-transform duration-200 group-hover:rotate-180 fa-solid fa-circle-chevron-down"></i>
-        </span>
-        <div class="absolute top-full left-0 bg-primary border border-[#89abff] rounded shadow-[0_4px_8px_rgba(0,0,0,0.1)] min-w-50 z-1000 opacity-0 invisible -translate-y-2.5 transition-all duration-300 ease group-hover:opacity-100 group-hover:visible group-hover:translate-y-0">
+        <button
+            type="button"
+            class="w-full cursor-pointer flex items-center whitespace-nowrap bg-transparent border-0 p-0 font-inherit text-inherit text-left"
+            aria-expanded={isOpen}
+            onclick={() => toggleDropdown(name)}
+        >
+            {name} <i class="ml-2 inline-block transition-transform duration-200 group-hover:rotate-180 fa-solid fa-circle-chevron-down {isOpen ? 'rotate-180' : ''}"></i>
+        </button>
+        <div class="absolute top-full left-0 bg-primary border border-[#89abff] rounded shadow-[0_4px_8px_rgba(0,0,0,0.1)] min-w-50 z-1000 opacity-0 invisible -translate-y-2.5 transition-all duration-300 ease group-hover:opacity-100 group-hover:visible group-hover:translate-y-0 {isOpen ? 'opacity-100 visible translate-y-0' : ''}">
             {#each items as item}
                 <a
                     class="block px-5 py-2 text-[#ebebeb] no-underline font-bold transition-colors duration-300 ease rounded-none first:rounded-t last:rounded-b hover:bg-[#bccfff] hover:text-[#171717]"

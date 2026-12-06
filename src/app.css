@@ -20,7 +20,7 @@
     --accent: oklch(0.269 0 0);
     --accent-foreground: oklch(0.985 0 0);
     /* --destructive: #b80003; */
-    --destructive: #ff6467e6;
+    --destructive: #ec484b;
     --border: #747474;
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);

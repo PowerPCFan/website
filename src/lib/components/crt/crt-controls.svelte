@@ -14,7 +14,7 @@
     bind:this={ref}
     data-slot="crt-controls"
     class={cn(
-        "flex flex-col items-stretch justify-start gap-3 rounded-2xl border border-border/70 bg-background/40 p-3 md:items-center md:gap-4 md:p-4 md:py-6",
+        "flex flex-col items-stretch justify-start gap-3 rounded-2xl border border-border/70 bg-background/40 p-2 py-3 md:items-center md:gap-4 md:p-3 md:py-4",
         className
     )}
     {...restProps}
