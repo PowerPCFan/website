@@ -139,6 +139,8 @@
     let copiedText = $state(false);
     let headingClicks = $state(0);
     let debugOpen = $state(false);
+    let debugPasteOpen = $state(false);
+    let debugJsonInput = $state("");
     let scanlines = $state(false);
     let bloom = $state(false);
     let aspect43 = $state(false);
@@ -746,6 +748,49 @@
         addingFavSlot = null;
     }
 
+    function applyTeletextJson(
+        json: TeletextResponse,
+        desiredSubpage = "1",
+        fallbackPage = pageInput,
+        pushHistory = true,
+    ) {
+        if (!json?.teletext?.page?.subpage?.length) {
+            throw new Error(
+                "The response did not contain a teletext page with subpages.",
+            );
+        }
+
+        data = json;
+        pageInput = String(json.teletext.page.number ?? fallbackPage);
+        const matchedSubpage = json.teletext.page.subpage.find(
+            (s) => String(s.number) === String(desiredSubpage),
+        );
+        subpageInput = String(
+            matchedSubpage?.number ?? json.teletext.page.subpage[0]?.number ?? "1",
+        );
+        syncUrl(pageInput, subpageInput, pushHistory ? "push" : "replace");
+        try {
+            if (!localStorage.getItem(TOUR_STORAGE_KEY) && tourStep === null) {
+                tourStep = 0;
+            }
+        } catch {
+            // Ignore storage errors in restricted contexts.
+        }
+    }
+
+    function loadDebugJson(event: SubmitEvent) {
+        event.preventDefault();
+        error = "";
+        try {
+            const parsed = JSON.parse(debugJsonInput) as TeletextResponse;
+            applyTeletextJson(parsed, "1", pageInput, false);
+            debugPasteOpen = false;
+            debugJsonInput = "";
+        } catch (e) {
+            error = e instanceof Error ? e.message : "Invalid teletext JSON.";
+        }
+    }
+
     async function fetchPage(
         target = pageInput,
         desiredSubpage = "1",
@@ -776,28 +821,7 @@
             }
 
             const json = (await response.json()) as TeletextResponse;
-            if (!json?.teletext?.page?.subpage?.length) {
-                throw new Error(
-                    "The response did not contain a teletext page with subpages.",
-                );
-            }
-
-            data = json;
-            pageInput = String(json.teletext.page.number ?? pageNumber);
-            const matchedSubpage = json.teletext.page.subpage.find(
-                (s) => String(s.number) === String(desiredSubpage),
-            );
-            subpageInput = String(
-                matchedSubpage?.number ?? json.teletext.page.subpage[0]?.number ?? "1",
-            );
-            syncUrl(pageInput, subpageInput, pushHistory ? "push" : "replace");
-            try {
-                if (!localStorage.getItem(TOUR_STORAGE_KEY) && tourStep === null) {
-                    tourStep = 0;
-                }
-            } catch {
-                // Ignore storage errors in restricted contexts.
-            }
+            applyTeletextJson(json, desiredSubpage, pageNumber, pushHistory);
         } catch (e) {
             error = e instanceof Error ? e.message : "Could not load the page.";
         } finally {
@@ -1439,11 +1463,44 @@
                 This is a work in progress, so some pages may have rendering bugs.
             </p>
             {#if debugOpen}
-                <div class="mt-3 flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2">
-                    <span class="text-xs font-medium text-muted-foreground">Debug</span>
-                    <Button variant="outline" size="sm" disabled={!data} onclick={copyJson}>
-                        {copiedJson ? "Copied!" : "Copy JSON"}
-                    </Button>
+                <div class="mt-3 flex flex-col gap-2 rounded-xl border border-border bg-card px-3 py-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs font-medium text-muted-foreground">Debug</span>
+                        <Button variant="outline" size="sm" disabled={!data} onclick={copyJson}>
+                            {copiedJson ? "Copied!" : "Copy JSON"}
+                        </Button>
+                        <Button
+                            variant={debugPasteOpen ? "default" : "outline"}
+                            size="sm"
+                            onclick={() => (debugPasteOpen = !debugPasteOpen)}
+                        >
+                            Paste JSON
+                        </Button>
+                    </div>
+                    {#if debugPasteOpen}
+                        <form class="flex flex-col gap-2" onsubmit={loadDebugJson}>
+                            <textarea
+                                bind:value={debugJsonInput}
+                                rows={5}
+                                placeholder="Paste Yle teletext JSON here…"
+                                aria-label="Teletext JSON"
+                                class="w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            ></textarea>
+                            <div class="flex justify-end gap-2">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onclick={() => (debugPasteOpen = false)}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button type="submit" size="sm" disabled={!debugJsonInput.trim()}>
+                                    Load JSON
+                                </Button>
+                            </div>
+                        </form>
+                    {/if}
                 </div>
             {/if}
         </div>
